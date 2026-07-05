@@ -121,3 +121,10 @@ The goal is not to claim the Operator Algebra is "right" or that this is the onl
 - The underlying Operator Algebra framework comes from *"An Operator Algebra Over Recursion, Scale, Flow, and Entropy"*
 - All twelve operators and the sign table (Table 2.1) are taken directly from that work
 - This scanner implements nine of the fixed-sign generators (Onion, Apple, Gate, Stack, Mirror, Funnel, Hydra, Echo, Spiral); Lens, Compass, and Ratchet are left out as they require parameterization beyond the scope of this version
+
+
+
+
+Repository Note
+
+The accompanying implementation is available as an open-source reference implementation intended to make every claim in this paper directly reproducible. The repository includes the complete scanner, synthetic telemetry traces, and the exact console output used to produce the reported results. It is presented as a research prototype rather than a validated production diagnostic: its purpose is to provide a concrete, inspectable mapping from the abstract Operator Algebra to measurable telemetry, while inviting independent testing, alternative telemetry mappings, and evaluation against real-world systems. Future validation on non-synthetic telemetry will determine the practical utility and generality of the approach.
