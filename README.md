@@ -1,0 +1,2 @@
+# The-Operator-Algebra-Scanner-Grounding-Recursion-Scale-Flow-and-Entropy-in-Measured-Telemetry
+The Operator Algebra paper ("An Operator Algebra Over Recursion, Scale, Flow, and Entropy") built twelve named operators (Onion, Apple, Gate, Stack, Mirror, Funnel, Hydra, Echo, Spiral, Ratchet, Lens, Compass) as explicit clamped-affine functions on a state space **𝒳 = [0,1]⁴**, and proved real, checkable theorems about that algebra 
