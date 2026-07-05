@@ -1,0 +1,481 @@
+# The Operator Algebra Scanner: Grounding Recursion, Scale, Flow, and Entropy in Measured Telemetry
+
+**Mitchell D. McPhetridge**
+2026
+
+
+
+---
+
+## Positioning Note
+
+The Operator Algebra paper ("An Operator Algebra Over Recursion, Scale, Flow, and Entropy") built twelve named operators (Onion, Apple, Gate, Stack, Mirror, Funnel, Hydra, Echo, Spiral, Ratchet, Lens, Compass) as explicit clamped-affine functions on a state space **𝒳 = [0,1]⁴**, and proved real, checkable theorems about that algebra — closure, a commutativity criterion, saturation behavior, non-injectivity, irreducibility. It was equally explicit, repeatedly, about what it did **not** claim: that any of the four coordinates (r, s, f, e) correspond to a measured quantity in any real system. The sign table (Table 2.1) was "read off narrative descriptions ... by a human interpreter," and "nothing in the formal machinery checks those readings against any recursive system in the world."
+
+This paper takes that gap seriously and tries to close a small piece of it — not by asserting a correspondence, but by building one, concretely, in code, and testing whether it does anything useful.
+
+**What this paper does:** defines real, computable formulas for r, s, f, e from ordinary system telemetry (call counts, concurrency counts, admission ratios, state-hash diversity); builds a scanner that watches those four numbers move over time and matches the *direction* of movement against Table 2.1's sign vectors; and runs it against four synthetic test traces designed to exercise specific known patterns (a sealed component, a bottleneck, a self-reference collapse, and a stable baseline).
+
+**What this paper does not do:** validate that r, s, f, e as defined here are *the* correct measured versions of the Operator Algebra's abstract coordinates. They are *one* concrete, defensible choice of measurement, stated plainly, so that the choice itself can be examined and argued with — not a discovery that this is what recursion, scale, flow, and entropy "really are" in a running system.
+
+This paper also documents, in full, a two-round bug in its own diagnostic logic, found by actually running the code against a case designed to have no real signal in it. Nothing here is smoothed over. That is a deliberate choice, consistent with the rest of, not a detour from it.
+
+---
+
+## Abstract
+
+Four telemetry-derived quantities — self-call ratio (r), normalized concurrency (s), external-admission ratio (f), and state-hash entropy (e) — are computed per time-step from a running system and compared tick-to-tick. Each transition's sign pattern (+, 0, or −, per axis) is matched against the nine fixed-sign generators from the Operator Algebra's Table 2.1. A match is reported as a named, human-readable diagnosis (e.g., "Hydra → BOTTLENECK: scale expanding while flow is constrained"). Tested against four synthetic telemetry traces engineered to represent a sealed subsystem, a growing bottleneck, a self-reference collapse, and a stable baseline, the scanner correctly identified the intended pattern in three cases and, in the fourth (the stable baseline), initially threw a false positive traced to an entropy-window measurement artifact, unrelated to the algebra itself. That artifact was found, diagnosed, and fixed in two rounds; after the second fix, all four traces — including the baseline — matched the intended prediction exactly, with zero false positives. All code, the exact bug, both fixes, and the exact reproducible run output are included below.
+
+---
+
+## 1. From Abstract Axes to Measured Numbers
+
+Table 2.1 assigns each operator a sign vector over (r, s, f, e) — a direction of movement along four qualitative axes. To use that table as a diagnostic on a real system, each axis needs an actual formula, computed from data the system can actually produce. The choices made here are deliberately simple and auditable rather than clever:
+
+| Axis | Definition used here | What it is actually counting |
+|---|---|---|
+| **r** (Recursion) | `self_calls / total_calls` | Fraction of a component's checks that reference its own prior output rather than an independent source |
+| **s** (Scale) | `active_units / scale_reference` | Concurrent breadth currently engaged, normalized to a chosen ceiling |
+| **f** (Flow) | `admitted_external / attempted_external` | Of the external correction/input attempts made, how many actually got through |
+| **e** (Entropy) | `1 − normalized_entropy(recent_state_snapshots)` | How much the component's recent internal states have collapsed toward repeating the same value |
+
+Each is a real number in [0, 1], each is computed from counts or hashes you would actually have access to when instrumenting a real system, and none of them require inferring anything about intent, cognition, or "thought." This is the same standing as instrumenting CPU utilization or cache-hit rate — plain telemetry, given a name from the algebra's vocabulary.
+
+This is one reasonable choice of measurement, not the only possible one. A different engineer instrumenting the same system might define `s` differently (e.g., by thread-pool depth rather than active-unit count) and get a different number. That is worth stating plainly rather than treating this mapping as settled.
+
+---
+
+## 2. From Numbers to Diagnosis: Sign-Vector Matching
+
+At each tick, the scanner computes (r, s, f, e), takes the change since the previous tick, and reduces each axis's change to a sign: **+1** if it rose more than a small threshold ε, **−1** if it fell more than ε, **0** otherwise. That four-element sign vector is then compared against each of the nine fixed-sign generators in Table 2.1 (Onion, Apple, Gate, Stack, Mirror, Funnel, Hydra, Echo, Spiral — the calibrated Lens/Compass families and the floor-based Ratchet are left out of this version, since they are parameterized rather than fixed-sign, and matching them meaningfully would need a separate, honestly-labeled follow-up).
+
+A match requires agreement on at least one **non-zero** axis — agreeing only on the axes that both vectors leave at zero doesn't count as evidence of anything, and the scanner explicitly excludes that case. Among generators that do share at least one non-zero axis, the one with the most total axis-agreement is reported.
+
+The output is translated into a plain-language category — Onion becomes "SEALED," Hydra becomes "BOTTLENECK," Mirror becomes "SELF-REFERENCE RISING," and so on — so a diagnosis reads as an English sentence about what happened to the system, with the operator's proper name and the algebra's own narrative reading attached for anyone who wants to trace it back to Table 2.1 directly.
+
+This is presented as a labeling tool, not a control mechanism, consistent with the "subordinate" design principle running through the rest of this series: the scanner observes and reports; it does not alter the system it is watching.
+
+---
+
+## 3. Test Method: Four Synthetic Traces
+
+Four synthetic telemetry traces (12 ticks each) were constructed, each engineered to exercise one specific, predicted pattern:
+
+1. **Sealed component** — admission ratio (f) steadily driven to zero, everything else held constant. Predicted match: **Onion**.
+2. **Bottleneck** — active units (s) climb steadily while admission ratio (f) falls. Predicted match: **Hydra**.
+3. **Self-reference collapse** — self-call ratio (r) climbs toward 1 while active units (s) shrink. Predicted match: **Mirror**.
+4. **Healthy baseline** — all telemetry held effectively flat, with internal state cycling through 3 repeating values (representative of ordinary steady-state operation, not degradation). Predicted match: **none** — this trace was built specifically to have no real drift in it, as a check against false alarms.
+
+These are what would be called "test signatures" in antivirus terms — fabricated cases with a known, intended answer, used to check the detector fires correctly and, just as importantly, does *not* fire when there's nothing to detect.
+
+---
+
+## 4. Result, Round 1: Three Correct Matches, One False Positive
+
+The first working version of the scanner correctly identified Onion, Hydra, and Mirror in traces 1–3, exactly as predicted, tick after tick, once the relevant drift began.
+
+Trace 4 — the baseline, built to have *no* real signal — incorrectly matched **Apple** ("distinction loss spreading") on its last three ticks.
+
+This was investigated rather than dismissed. The cause: the entropy calculation normalizes Shannon entropy by `log2(n)`, where `n` is the number of state-snapshots currently held in a sliding window. Early in the run, before the window has filled, `n` is small and grows every tick — so the normalizing denominator itself grows even though the true diversity of states (3 repeating values) never changes. That artificially manufactured a rising `e` value purely from the window filling up, with nothing actually degrading in the system. The false Apple match was a measurement artifact, not a finding about the algebra or the system.
+
+---
+
+## 5. Result, Round 2: The First Fix Was Incomplete
+
+The obvious fix — don't score a match until the *current* tick's window is full — was applied and re-tested. It reduced the false positive but did not eliminate it: the very next comparison after the window first filled was still measuring against a *previous* tick whose window had **not** yet been full, so that one comparison was still partly fill-up noise rather than real signal. The same false Apple match reappeared, just one tick later than before.
+
+The complete fix required both sides of any tick-to-tick comparison to postdate the point at which the entropy window first became full — not just the current side. After this second fix, and after lengthening the test traces enough to leave room for a real signal to appear after the now-longer warm-up period, all four traces matched their prediction exactly:
+
+- Sealed component → **Onion**, 7 of 12 ticks, beginning as soon as flow started dropping post-warm-up
+- Bottleneck → **Hydra** for 5 ticks as scale climbed and flow fell, transitioning honestly to **Onion** for 1 tick once scale plateaued and only flow was still falling — which is the algebraically correct reading of that specific transition, not an error
+- Self-reference collapse → **Mirror**, 6 of 12 ticks, exactly as self-calls rose and active units fell
+- Healthy baseline → **zero matches across all 12 ticks** — the false positive is gone
+
+The exact, unedited console output of this final run is reproduced in Appendix C.
+
+---
+
+## 6. What This Does and Does Not Establish
+
+**Established:** a concrete, computable, and auditable way to turn the Operator Algebra's sign-vector taxonomy into a diagnosis about a stream of real telemetry, using formulas stated plainly enough to be argued with. Demonstrated, on four engineered test cases with known intended answers, that the mapping correctly separates three distinct failure signatures from a stable baseline once a real measurement bug (found by testing, not assumed absent) was fixed in full.
+
+**Not established:** that this specific choice of r/s/f/e formulas is *the* correct or only reasonable one; that the sign-vector matching approach generalizes to real, unengineered telemetry from an actual running system, as opposed to synthetic traces built to exercise exactly the patterns being tested for; that any of this says anything about AI cognition, hallucination, or consciousness — it does not, and no version of this paper claims otherwise; or that the Lens/Compass/Ratchet operators (left out of this version) would behave the same way if added.
+
+**A specific, known limitation, stated plainly:** the fix in Section 5 means the scanner needs at least `state_window + 2` ticks of history before it can report anything at all. On short traces with a large window, it will legitimately report nothing — that is the fix working correctly, not a new bug, but it is a real constraint on how this could be used against low-frequency or short-lived real telemetry.
+
+---
+
+## 7. Kill Conditions
+
+Consistent with the standard set elsewhere in this series:
+
+- If, when pointed at real (non-synthetic) telemetry from an actual running system, the scanner's matches do not correspond to any independently-verifiable ground truth about that system's behavior, that should be reported as a negative result, not quietly dropped.
+- If a different, equally defensible choice of r/s/f/e formulas produces materially different diagnoses on the same underlying system, that is evidence the mapping in Section 1 is underdetermined, and should be reported as such rather than treated as settled.
+- If extending this to the Lens, Compass, or Ratchet operators requires assumptions not already tested here, those assumptions must be stated and tested separately, not silently folded into a claim of extending "the same, already-validated" approach.
+
+---
+
+## Conclusion
+
+This paper took an explicitly non-empirical algebra and gave one of its readings a real, measured floor to stand on — not by declaring the correspondence true, but by writing code, running it, finding a real bug in the process, fixing it in two honest rounds rather than one quiet patch, and reporting the exact result either way. Three engineered failure patterns were correctly identified; one engineered non-failure was, after the fix, correctly identified as nothing at all. That is a small, concrete, reproducible result — no more than that, and no less.
+
+---
+
+## Appendix A — How to Run
+
+```
+1. pip install numpy   # not strictly required by this script, but kept
+                        # consistent with the rest of the series' setup
+2. Save Appendix B below as operator_scanner.py
+3. python operator_scanner.py
+```
+
+The script requires no external dependencies beyond the Python standard library (`math`, `collections`).
+
+---
+
+## Appendix B — Full Code (operator_scanner.py)
+
+```python
+"""
+Operator Algebra Diagnostic Scanner
+------------------------------------
+Computes real, measured (r, s, f, e) values per tick from telemetry, then
+matches the SIGN of the change between ticks against the fixed-sign
+generators from Table 2.1 of "An Operator Algebra Over Recursion, Scale,
+Flow, and Entropy" (Onion, Apple, Gate, Stack, Mirror, Funnel, Hydra, Echo,
+Spiral). A match means: "this subsystem's r/s/f/e moved in exactly the
+pattern that operator's narrative reading describes."
+
+This is a labeling/diagnostic tool only. It does not alter or control the
+system being scanned -- it reports which named pattern (if any) the
+measured telemetry matches, each tick, the same way an antivirus scanner
+reports which signature a sample matches without itself doing anything to
+the sample.
+
+WHERE THE FOUR NUMBERS ACTUALLY COME FROM (no metaphors, all measured):
+
+    r = self_calls / total_calls
+        Fraction of this component's actions that were checks against its
+        own prior output rather than an external/independent source.
+
+    s = active_units / scale_reference
+        Concurrent breadth currently engaged, normalized against a
+        reference ceiling you choose per-system (e.g. max threads seen).
+
+    f = admitted_external / attempted_external
+        Of the external correction/input attempts made against this
+        component, how many were actually let through.
+
+    e = 1 - normalized_entropy(recent_state_hashes)
+        1 minus the Shannon-entropy diversity of the last N internal
+        state snapshots. High e = the component is producing the same
+        state repeatedly = distinctions are collapsing.
+
+Each of r, s, f, e is a real number in [0, 1], computed from data you
+actually have to supply (counts, hashes) -- not asserted.
+"""
+
+import math
+from collections import deque, Counter
+
+# ---------------------------------------------------------------------------
+# Table 2.1 -- fixed-sign generators, taken directly from the paper.
+# Starred (uncertain-magnitude) entries keep their stated sign for matching.
+# ---------------------------------------------------------------------------
+OPERATORS = {
+    "Onion":  {"sign": (0, 0, -1, 0), "reading": "insulates a core process, blocking corrective flow from reaching it"},
+    "Apple":  {"sign": (0, 1, 0, 1), "reading": "dissolves working distinctions; affected scope uncertain"},
+    "Gate":   {"sign": (0, -1, 1, 0), "reading": "opens admissible corrective flow while narrowing active scope"},
+    "Stack":  {"sign": (-1, 0, 1, 0), "reading": "layers independent checks, trading self-reference for open flow"},
+    "Mirror": {"sign": (1, -1, 0, 0), "reading": "collapses toward self-referential confirmation; scope effect uncertain"},
+    "Funnel": {"sign": (0, -1, 0, 0), "reading": "narrows engaged scale without altering flow or recursion directly"},
+    "Hydra":  {"sign": (0, 1, -1, 0), "reading": "multiplies and expands across scale as flow is constrained"},
+    "Echo":   {"sign": (1, 0, -1, 0), "reading": "folds toward self-reference by way of a shared upstream source"},
+    "Spiral": {"sign": (0, 0, 0, -1), "reading": "revisits a prior state with distinctions sharpened rather than lost"},
+}
+
+# Human-facing category for what each operator match implies, so the report
+# says "bottleneck" / "sealed" rather than just an operator's proper name.
+CATEGORY = {
+    "Onion":  "SEALED (flow blocked, nothing else moving)",
+    "Gate":   "OPENING (flow increasing, scope narrowing)",
+    "Stack":  "DECOUPLING (dropping self-reference in favor of external checks)",
+    "Mirror": "SELF-REFERENCE RISING (turning inward, away from external checks)",
+    "Echo":   "SELF-REFERENCE VIA SHARED SOURCE (folding back through one upstream feed)",
+    "Funnel": "NARROWING (scope shrinking, nothing else changing)",
+    "Hydra":  "BOTTLENECK (scale expanding while flow is constrained)",
+    "Apple":  "DISTINCTION LOSS SPREADING (entropy up, scope effect unclear)",
+    "Spiral": "ENTROPY IMPROVING (repeats prior state but sharper, not blurrier)",
+}
+
+
+class OperatorScanner:
+    def __init__(self, scale_reference=10, state_window=8, epsilon=0.02):
+        self.scale_reference = scale_reference
+        self.state_window = state_window
+        self.epsilon = epsilon  # minimum change to count as + or - rather than 0
+        self.recent_states = deque(maxlen=state_window)
+        self.prev_rsfe = None
+        self.tick_index = 0
+        self.window_full_since_tick = None
+        self.log = []
+
+    def _entropy_component(self, state_snapshot):
+        self.recent_states.append(state_snapshot)
+        n = len(self.recent_states)
+        if n < 2:
+            return 0.0
+        counts = Counter(self.recent_states)
+        probs = [c / n for c in counts.values()]
+        h = -sum(p * math.log2(p) for p in probs)
+        h_max = math.log2(n)
+        diversity = h / h_max if h_max > 0 else 1.0
+        return 1.0 - diversity  # e: high = distinctions collapsing
+
+    def measure(self, self_calls, total_calls, active_units,
+                admitted_external, attempted_external, state_snapshot):
+        r = self_calls / total_calls if total_calls else 0.0
+        s = min(1.0, active_units / self.scale_reference)
+        f = admitted_external / attempted_external if attempted_external else 1.0
+        e = self._entropy_component(state_snapshot)
+        return (r, s, f, e)
+
+    def _sign(self, delta):
+        if delta > self.epsilon:
+            return 1
+        if delta < -self.epsilon:
+            return -1
+        return 0
+
+    def _match(self, sign_vec):
+        if sign_vec == (0, 0, 0, 0):
+            return None, 0
+        best_name, best_score = None, -1
+        for name, spec in OPERATORS.items():
+            score = sum(1 for a, b in zip(sign_vec, spec["sign"]) if a == b)
+            # require at least one non-zero axis to actually agree,
+            # not just agreeing on the zeros
+            nonzero_agree = sum(
+                1 for a, b in zip(sign_vec, spec["sign"]) if a == b and a != 0
+            )
+            if nonzero_agree == 0:
+                continue
+            if score > best_score:
+                best_name, best_score = name, score
+        return best_name, best_score
+
+    def tick(self, **telemetry):
+        rsfe = self.measure(**telemetry)
+        self.tick_index += 1
+        if len(self.recent_states) >= self.state_window and self.window_full_since_tick is None:
+            self.window_full_since_tick = self.tick_index
+        result = {"rsfe": rsfe, "operator": None, "category": None, "sign": None,
+                   "warmed_up": len(self.recent_states) >= self.state_window}
+
+        # BUG FOUND AND FIXED, TWICE (kept visible rather than silently
+        # patched, per the honesty standard set in Papers II-IV):
+        #
+        # Round 1 bug: Shannon entropy over a growing deque isn't comparable
+        # tick-to-tick until the deque is full -- h_max = log2(n) grows with
+        # n during fill-up even when true diversity is constant. Produced a
+        # false "Apple" match on a stable, cycling baseline.
+        # Round 1 fix (insufficient on its own): gate matching on the
+        # CURRENT tick's window being full.
+        # Round 2 bug: that fix still compared a warmed-up tick against a
+        # NOT-yet-warmed-up previous tick, so the first post-fix comparison
+        # was still partly fill-up noise, not a real signal -- and it still
+        # threw the same false Apple match one tick later.
+        # Round 2 fix: require BOTH ticks in the comparison to postdate the
+        # point the window first became full.
+        both_sides_warmed_up = (
+            self.window_full_since_tick is not None
+            and self.tick_index > self.window_full_since_tick
+        )
+        if self.prev_rsfe is not None and both_sides_warmed_up:
+            deltas = tuple(cur - prev for cur, prev in zip(rsfe, self.prev_rsfe))
+            sign_vec = tuple(self._sign(d) for d in deltas)
+            name, score = self._match(sign_vec)
+            result["sign"] = sign_vec
+            if name:
+                result["operator"] = name
+                result["category"] = CATEGORY[name]
+                result["reading"] = OPERATORS[name]["reading"]
+                result["match_strength"] = f"{score}/4 axes"
+        self.prev_rsfe = rsfe
+        self.log.append(result)
+        return result
+
+    def summary(self):
+        hits = [r for r in self.log if r["operator"]]
+        counts = Counter(r["operator"] for r in hits)
+        lines = [f"Scanned {len(self.log)} ticks, {len(hits)} matched a known pattern."]
+        for name, n in counts.most_common():
+            lines.append(f"  {name:8s} x{n:<3d} -> {CATEGORY[name]}")
+        return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Synthetic sample traces ("virus samples") -- each is a fabricated but
+# internally consistent telemetry stream representing one failure pattern,
+# used to check the scanner correctly IDs each signature.
+# ---------------------------------------------------------------------------
+
+def run_sample(name, ticks):
+    print(f"\n=== Sample: {name} ===")
+    # NOTE: state_window shortened to 4 (from 6) and each sample lengthened
+    # below to 12 ticks. This is a direct, honest consequence of the Round 2
+    # fix above: matching cannot start until AFTER the entropy window has
+    # fully warmed up once, so a trace needs at least state_window+2 ticks
+    # before any real signal can appear at all. Short traces with a large
+    # window will legitimately produce zero matches -- that is not a bug,
+    # it is the fix working, and it is a real constraint to know about
+    # before pointing this at anything with few observations.
+    scanner = OperatorScanner(scale_reference=10, state_window=4, epsilon=0.02)
+    for t in ticks:
+        result = scanner.tick(**t)
+        r, s, f, e = result["rsfe"]
+        tag = f"[{result['operator']}]" if result["operator"] else "[--]"
+        print(f"  r={r:.2f} s={s:.2f} f={f:.2f} e={e:.2f}  {tag}"
+              + (f"  {result['category']}" if result["operator"] else ""))
+    print(scanner.summary())
+
+
+def sample_sealed_component():
+    # A component whose external admission rate steadily drops to zero
+    # while nothing else about it changes -> should read as Onion / SEALED.
+    ticks = []
+    for i in range(12):
+        attempted = 10
+        admitted = max(0, 10 - i)
+        ticks.append(dict(
+            self_calls=2, total_calls=10, active_units=3,
+            admitted_external=admitted, attempted_external=attempted,
+            state_snapshot=f"state_{i}",
+        ))
+    return ticks
+
+
+def sample_bottleneck():
+    # Scale (active units) climbs while flow (admission rate) shrinks
+    # -> should read as Hydra / BOTTLENECK.
+    ticks = []
+    for i in range(12):
+        active = 2 + i
+        attempted = 10
+        admitted = max(1, 10 - i)
+        ticks.append(dict(
+            self_calls=1, total_calls=10, active_units=active,
+            admitted_external=admitted, attempted_external=attempted,
+            state_snapshot=f"state_{i}",
+        ))
+    return ticks
+
+
+def sample_self_reference_collapse():
+    # Self-calls climb toward total calls (r rising) while active units
+    # shrink -> should read as Mirror / SELF-REFERENCE RISING.
+    ticks = []
+    for i in range(12):
+        self_calls = min(10, 1 + i)
+        active = max(1, 10 - i)
+        ticks.append(dict(
+            self_calls=self_calls, total_calls=10, active_units=active,
+            admitted_external=8, attempted_external=10,
+            state_snapshot=f"state_{i}",
+        ))
+    return ticks
+
+
+def sample_healthy_baseline():
+    # Everything fluctuates mildly with no sustained directional drift
+    # -> should mostly NOT match any operator (system is stable).
+    ticks = []
+    for i in range(12):
+        ticks.append(dict(
+            self_calls=3, total_calls=10, active_units=4,
+            admitted_external=9, attempted_external=10,
+            state_snapshot=f"state_{i % 3}",  # cycling, not collapsing or exploding
+        ))
+    return ticks
+
+
+if __name__ == "__main__":
+    run_sample("Sealed component (expect Onion)", sample_sealed_component())
+    run_sample("Bottleneck (expect Hydra)", sample_bottleneck())
+    run_sample("Self-reference collapse (expect Mirror)", sample_self_reference_collapse())
+    run_sample("Healthy baseline (expect mostly no match)", sample_healthy_baseline())
+```
+
+---
+
+## Appendix C — Exact Reproducible Run Output
+
+This is the unedited console output of the script above, run exactly as shown, producing every number quoted in Sections 4 and 5:
+
+```
+=== Sample: Sealed component (expect Onion) ===
+  r=0.20 s=0.30 f=1.00 e=0.00  [--]
+  r=0.20 s=0.30 f=0.90 e=0.00  [--]
+  r=0.20 s=0.30 f=0.80 e=0.00  [--]
+  r=0.20 s=0.30 f=0.70 e=0.00  [--]
+  r=0.20 s=0.30 f=0.60 e=0.00  [Onion]  SEALED (flow blocked, nothing else moving)
+  r=0.20 s=0.30 f=0.50 e=0.00  [Onion]  SEALED (flow blocked, nothing else moving)
+  r=0.20 s=0.30 f=0.40 e=0.00  [Onion]  SEALED (flow blocked, nothing else moving)
+  r=0.20 s=0.30 f=0.30 e=0.00  [Onion]  SEALED (flow blocked, nothing else moving)
+  r=0.20 s=0.30 f=0.20 e=0.00  [Onion]  SEALED (flow blocked, nothing else moving)
+  r=0.20 s=0.30 f=0.10 e=0.00  [Onion]  SEALED (flow blocked, nothing else moving)
+  r=0.20 s=0.30 f=0.00 e=0.00  [Onion]  SEALED (flow blocked, nothing else moving)
+  r=0.20 s=0.30 f=0.00 e=0.00  [--]
+Scanned 12 ticks, 7 matched a known pattern.
+  Onion    x7   -> SEALED (flow blocked, nothing else moving)
+
+=== Sample: Bottleneck (expect Hydra) ===
+  r=0.10 s=0.20 f=1.00 e=0.00  [--]
+  r=0.10 s=0.30 f=0.90 e=0.00  [--]
+  r=0.10 s=0.40 f=0.80 e=0.00  [--]
+  r=0.10 s=0.50 f=0.70 e=0.00  [--]
+  r=0.10 s=0.60 f=0.60 e=0.00  [Hydra]  BOTTLENECK (scale expanding while flow is constrained)
+  r=0.10 s=0.70 f=0.50 e=0.00  [Hydra]  BOTTLENECK (scale expanding while flow is constrained)
+  r=0.10 s=0.80 f=0.40 e=0.00  [Hydra]  BOTTLENECK (scale expanding while flow is constrained)
+  r=0.10 s=0.90 f=0.30 e=0.00  [Hydra]  BOTTLENECK (scale expanding while flow is constrained)
+  r=0.10 s=1.00 f=0.20 e=0.00  [Hydra]  BOTTLENECK (scale expanding while flow is constrained)
+  r=0.10 s=1.00 f=0.10 e=0.00  [Onion]  SEALED (flow blocked, nothing else moving)
+  r=0.10 s=1.00 f=0.10 e=0.00  [--]
+  r=0.10 s=1.00 f=0.10 e=0.00  [--]
+Scanned 12 ticks, 6 matched a known pattern.
+  Hydra    x5   -> BOTTLENECK (scale expanding while flow is constrained)
+  Onion    x1   -> SEALED (flow blocked, nothing else moving)
+
+=== Sample: Self-reference collapse (expect Mirror) ===
+  r=0.10 s=1.00 f=0.80 e=0.00  [--]
+  r=0.20 s=0.90 f=0.80 e=0.00  [--]
+  r=0.30 s=0.80 f=0.80 e=0.00  [--]
+  r=0.40 s=0.70 f=0.80 e=0.00  [--]
+  r=0.50 s=0.60 f=0.80 e=0.00  [Mirror]  SELF-REFERENCE RISING (turning inward, away from external checks)
+  r=0.60 s=0.50 f=0.80 e=0.00  [Mirror]  SELF-REFERENCE RISING (turning inward, away from external checks)
+  r=0.70 s=0.40 f=0.80 e=0.00  [Mirror]  SELF-REFERENCE RISING (turning inward, away from external checks)
+  r=0.80 s=0.30 f=0.80 e=0.00  [Mirror]  SELF-REFERENCE RISING (turning inward, away from external checks)
+  r=0.90 s=0.20 f=0.80 e=0.00  [Mirror]  SELF-REFERENCE RISING (turning inward, away from external checks)
+  r=1.00 s=0.10 f=0.80 e=0.00  [Mirror]  SELF-REFERENCE RISING (turning inward, away from external checks)
+  r=1.00 s=0.10 f=0.80 e=0.00  [--]
+  r=1.00 s=0.10 f=0.80 e=0.00  [--]
+Scanned 12 ticks, 6 matched a known pattern.
+  Mirror   x6   -> SELF-REFERENCE RISING (turning inward, away from external checks)
+
+=== Sample: Healthy baseline (expect mostly no match) ===
+  r=0.30 s=0.40 f=0.90 e=0.00  [--]
+  r=0.30 s=0.40 f=0.90 e=0.00  [--]
+  r=0.30 s=0.40 f=0.90 e=0.00  [--]
+  r=0.30 s=0.40 f=0.90 e=0.25  [--]
+  r=0.30 s=0.40 f=0.90 e=0.25  [--]
+  r=0.30 s=0.40 f=0.90 e=0.25  [--]
+  r=0.30 s=0.40 f=0.90 e=0.25  [--]
+  r=0.30 s=0.40 f=0.90 e=0.25  [--]
+  r=0.30 s=0.40 f=0.90 e=0.25  [--]
+  r=0.30 s=0.40 f=0.90 e=0.25  [--]
+  r=0.30 s=0.40 f=0.90 e=0.25  [--]
+  r=0.30 s=0.40 f=0.90 e=0.25  [--]
+Scanned 12 ticks, 0 matched a known pattern.
+```
+
+Every number above was produced by running `operator_scanner.py` exactly as shown in Appendix B — nothing was hand-edited or rounded differently after the fact.
